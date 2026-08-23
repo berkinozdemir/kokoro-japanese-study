@@ -6,6 +6,7 @@ const serif = Noto_Serif_JP({ variable: '--font-serif', subsets: ['latin'], weig
 const sans = Inter({ variable: '--font-sans', subsets: ['latin'] });
 
 export const metadata: Metadata = {
+  metadataBase: new URL('https://kokoro-japanese-study.oberkin33.chatgpt.site'),
   title: 'Kokoro — Personal Japanese Study',
   description: 'A calm, guided space for building practical Japanese one lesson at a time.',
   openGraph: {
