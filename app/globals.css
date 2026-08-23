@@ -1,0 +1,25 @@
+@import 'tailwindcss';
+
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; font-family: var(--font-sans), sans-serif; }
+button, a { -webkit-tap-highlight-color: transparent; }
+button { cursor: pointer; }
+.font-serif { font-family: var(--font-serif), 'Yu Mincho', Georgia, serif; }
+.kana-panel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: .16;
+  background-image: repeating-linear-gradient(0deg, transparent 0 31px, #24231f 32px), repeating-linear-gradient(90deg, transparent 0 31px, #24231f 32px);
+  pointer-events: none;
+}
+.chapter-card { box-shadow: inset 0 0 0 1px rgb(36 35 31 / 6%); }
+::selection { background: #e95638; color: white; }
+.scrollbar-hide { scrollbar-width: none; }
+.scrollbar-hide::-webkit-scrollbar { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  * { transition: none !important; }
+}
