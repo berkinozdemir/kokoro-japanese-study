@@ -1,252 +1,369 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { allLessons, chapterDrills, chapters, quizQuestions, reviewCards } from './course-data';
 
-type Chapter = {
-  number: string;
-  title: string;
-  detail: string;
-  lessons: number;
-  progress: number;
-  color: string;
+type View = 'course' | 'quiz' | 'review' | 'notebook';
+type ReviewSchedule = { interval: number; due: number };
+type StudyState = {
+  completed: string[];
+  bookmarks: string[];
+  notes: Record<string, string>;
+  reviews: Record<string, ReviewSchedule>;
+  quizAttempts: number;
+  lastLessonId: string;
 };
 
-const chapters: Chapter[] = [
-  { number: '01', title: 'Writing systems', detail: 'Hiragana, katakana & pronunciation', lessons: 8, progress: 72, color: '#dce5d5' },
-  { number: '02', title: 'Nouns & adjectives', detail: 'States, particles & description', lessons: 13, progress: 28, color: '#f0c8b3' },
-  { number: '03', title: 'Verbs', detail: 'Actions, forms & verb particles', lessons: 11, progress: 0, color: '#ddd3e8' },
-  { number: '04', title: 'Tenses & clauses', detail: 'Time, sequences & experiences', lessons: 11, progress: 0, color: '#f3dfa4' },
-  { number: '05', title: 'Numbers & directions', detail: 'Counting, dates & comparisons', lessons: 8, progress: 0, color: '#bddbe0' },
-  { number: '06', title: 'Potential & uncertainty', detail: 'Possibility, hearsay & conditions', lessons: 9, progress: 0, color: '#d9ddbd' },
-  { number: '07', title: 'Optional & required', detail: 'Requests, favors & commands', lessons: 10, progress: 0, color: '#e8c6cf' },
-  { number: '08', title: 'Useful expressions', detail: 'Natural patterns for daily Japanese', lessons: 12, progress: 0, color: '#d8d5cb' },
-];
+const STORAGE_KEY = 'kokoro-study-v2';
+const DAY = 86_400_000;
+const defaultState: StudyState = {
+  completed: [],
+  bookmarks: [],
+  notes: {},
+  reviews: {},
+  quizAttempts: 0,
+  lastLessonId: 'c1-overview',
+};
 
-const today = [
-  { type: 'Grammar', title: 'The topic particle は', meta: '8 min', mark: 'は', tone: '#dce5d5' },
-  { type: 'Vocabulary', title: 'People & relationships', meta: '12 cards', mark: '人', tone: '#f0c8b3' },
-  { type: 'Listening', title: 'Casual introductions', meta: '4 min', mark: '耳', tone: '#ddd3e8' },
-];
+function lessonById(id: string) {
+  return allLessons.find((lesson) => lesson.id === id);
+}
 
 export default function Home() {
-  const [selectedChapter, setSelectedChapter] = useState(1);
-  const [lessonOpen, setLessonOpen] = useState(false);
-  const [answerVisible, setAnswerVisible] = useState(false);
-  const [completed, setCompleted] = useState(false);
+  const [study, setStudy] = useState<StudyState>(defaultState);
+  const [hydrated, setHydrated] = useState(false);
+  const [view, setView] = useState<View>('course');
+  const [activeChapterId, setActiveChapterId] = useState('writing');
+  const [activeLessonId, setActiveLessonId] = useState('c1-overview');
+  const [drillReveal, setDrillReveal] = useState<number | null>(null);
+  const [reviewReveal, setReviewReveal] = useState(false);
+  const [quizScope, setQuizScope] = useState('all');
+  const [quizIndex, setQuizIndex] = useState(0);
+  const [quizChoice, setQuizChoice] = useState<number | null>(null);
+  const [quizScore, setQuizScore] = useState(0);
+  const [quizFinished, setQuizFinished] = useState(false);
 
   useEffect(() => {
-    setCompleted(window.localStorage.getItem('kokoro-topic-complete') === 'yes');
+    try {
+      const saved = window.localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<StudyState>;
+        const merged = { ...defaultState, ...parsed, notes: parsed.notes ?? {}, reviews: parsed.reviews ?? {} };
+        setStudy(merged);
+        const last = lessonById(merged.lastLessonId);
+        if (last) {
+          setActiveLessonId(last.id);
+          setActiveChapterId(last.chapterId);
+        }
+      }
+    } catch {
+      // A clean local state is a safe fallback if browser storage is unavailable.
+    }
+    setHydrated(true);
   }, []);
 
-  const selected = chapters[selectedChapter];
-  const weeklyProgress = useMemo(() => (completed ? 4 : 3), [completed]);
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(study));
+    } catch {
+      // The app stays usable in-memory when storage is unavailable.
+    }
+  }, [study, hydrated]);
 
-  function finishLesson() {
-    const next = !completed;
-    setCompleted(next);
-    window.localStorage.setItem('kokoro-topic-complete', next ? 'yes' : 'no');
+  const activeChapter = chapters.find((chapter) => chapter.id === activeChapterId) ?? chapters[0];
+  const activeLesson = activeChapter.lessons.find((lesson) => lesson.id === activeLessonId) ?? activeChapter.lessons[0];
+  const totalLessons = allLessons.length;
+  const overallProgress = Math.round((study.completed.length / totalLessons) * 100);
+  const activeProgress = Math.round((activeChapter.lessons.filter((lesson) => study.completed.includes(lesson.id)).length / activeChapter.lessons.length) * 100);
+  const notesCount = Object.values(study.notes).filter((note) => note.trim()).length;
+
+  const quizPool = useMemo(
+    () => quizScope === 'all' ? quizQuestions : quizQuestions.filter((question) => question.chapterId === quizScope),
+    [quizScope],
+  );
+  const currentQuestion = quizPool[quizIndex];
+
+  const dueCards = useMemo(
+    () => reviewCards.filter((card) => (study.reviews[card.id]?.due ?? 0) <= Date.now()),
+    [study.reviews],
+  );
+  const currentReview = dueCards[0];
+
+  function openLesson(chapterId: string, lessonId: string) {
+    setActiveChapterId(chapterId);
+    setActiveLessonId(lessonId);
+    setView('course');
+    setDrillReveal(null);
+    setStudy((current) => ({ ...current, lastLessonId: lessonId }));
+    window.setTimeout(() => document.querySelector('#workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
   }
 
-  function openLesson() {
-    setLessonOpen(true);
-    window.setTimeout(() => document.querySelector('#lesson')?.scrollIntoView({ behavior: 'smooth' }), 50);
+  function chooseChapter(chapterId: string) {
+    const chapter = chapters.find((item) => item.id === chapterId) ?? chapters[0];
+    const unfinished = chapter.lessons.find((lesson) => !study.completed.includes(lesson.id)) ?? chapter.lessons[0];
+    openLesson(chapter.id, unfinished.id);
   }
+
+  function toggleInList(key: 'completed' | 'bookmarks', id: string) {
+    setStudy((current) => ({
+      ...current,
+      [key]: current[key].includes(id) ? current[key].filter((item) => item !== id) : [...current[key], id],
+    }));
+  }
+
+  function updateNote(value: string) {
+    setStudy((current) => ({ ...current, notes: { ...current.notes, [activeLesson.id]: value } }));
+  }
+
+  function rateReview(rating: 'again' | 'hard' | 'good' | 'easy') {
+    if (!currentReview) return;
+    const previous = study.reviews[currentReview.id]?.interval ?? 0;
+    const nextInterval = rating === 'again' ? 0 : rating === 'hard' ? Math.max(1, Math.round(previous * 1.3)) : rating === 'good' ? (previous ? Math.round(previous * 2.3) : 2) : (previous ? Math.round(previous * 3.2) : 4);
+    const due = rating === 'again' ? Date.now() + 10 * 60_000 : Date.now() + nextInterval * DAY;
+    setStudy((current) => ({ ...current, reviews: { ...current.reviews, [currentReview.id]: { interval: nextInterval, due } } }));
+    setReviewReveal(false);
+  }
+
+  function resetQuiz(scope = quizScope) {
+    setQuizScope(scope);
+    setQuizIndex(0);
+    setQuizChoice(null);
+    setQuizScore(0);
+    setQuizFinished(false);
+  }
+
+  function answerQuiz(choice: number) {
+    if (quizChoice !== null || !currentQuestion) return;
+    setQuizChoice(choice);
+    if (choice === currentQuestion.correct) setQuizScore((score) => score + 1);
+  }
+
+  function nextQuiz() {
+    if (quizIndex === quizPool.length - 1) {
+      setQuizFinished(true);
+      setStudy((current) => ({ ...current, quizAttempts: current.quizAttempts + 1 }));
+      return;
+    }
+    setQuizIndex((index) => index + 1);
+    setQuizChoice(null);
+  }
+
+  const navItems: { id: View; label: string; count?: number }[] = [
+    { id: 'course', label: 'Course' },
+    { id: 'quiz', label: 'Practice' },
+    { id: 'review', label: 'Review', count: dueCards.length },
+    { id: 'notebook', label: 'Notebook', count: study.bookmarks.length + notesCount },
+  ];
 
   return (
-    <main className="min-h-screen overflow-hidden bg-[#f4f0e7] text-[#24231f]">
-      <header className="sticky top-0 z-30 border-b border-[#24231f]/10 bg-[#f4f0e7]/90 px-5 py-4 backdrop-blur-xl md:px-10">
-        <div className="mx-auto flex max-w-7xl items-center justify-between">
-          <a href="#top" className="flex items-center gap-3" aria-label="Kokoro home">
+    <main className="min-h-screen bg-[#f4f0e7] text-[#24231f]">
+      <header className="sticky top-0 z-40 border-b border-[#24231f]/10 bg-[#f4f0e7]/92 px-4 backdrop-blur-xl md:px-8">
+        <div className="mx-auto flex h-[72px] max-w-[1500px] items-center justify-between gap-4">
+          <button onClick={() => setView('course')} className="flex items-center gap-3 text-left" aria-label="Open course">
             <span className="grid size-10 place-items-center rounded-full bg-[#e95638] font-serif text-lg font-bold text-white">心</span>
-            <span>
+            <span className="hidden sm:block">
               <strong className="block font-serif text-xl leading-none">Kokoro</strong>
-              <small className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#6f6b60]">Japanese Study</small>
+              <small className="text-[9px] font-bold uppercase tracking-[0.22em] text-[#6f6b60]">Japanese Study</small>
             </span>
-          </a>
-          <nav aria-label="Primary navigation" className="hidden items-center gap-7 text-sm font-semibold md:flex">
-            <a className="text-[#e95638]" href="#top">Today</a>
-            <a className="transition hover:text-[#e95638]" href="#chapters">Library</a>
-            <a className="transition hover:text-[#e95638]" href="#review">Review</a>
+          </button>
+
+          <nav aria-label="Primary navigation" className="scrollbar-hide flex max-w-full items-center gap-1 overflow-x-auto rounded-full bg-white/55 p-1">
+            {navItems.map((item) => (
+              <button key={item.id} onClick={() => setView(item.id)} className={`flex items-center gap-2 whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-bold transition sm:px-5 sm:text-sm ${view === item.id ? 'bg-[#24231f] text-white shadow-sm' : 'text-[#6f6b60] hover:bg-white'}`}>
+                {item.label}
+                {item.count !== undefined && item.count > 0 && <span className={`grid min-w-5 place-items-center rounded-full px-1 text-[10px] ${view === item.id ? 'bg-[#e95638] text-white' : 'bg-[#e95638]/10 text-[#e95638]'}`}>{item.count}</span>}
+              </button>
+            ))}
           </nav>
-          <div className="flex items-center gap-3">
-            <span className="hidden rounded-full bg-[#f3dfa4] px-3 py-1.5 text-xs font-bold sm:inline">火 12 day streak</span>
-            <span className="grid size-10 place-items-center rounded-full border border-[#24231f]/15 bg-white font-bold">TK</span>
+
+          <div className="hidden items-center gap-3 lg:flex">
+            <span className="text-xs font-semibold text-[#6f6b60]">Stored on this device</span>
+            <span className="grid size-9 place-items-center rounded-full border border-[#24231f]/15 bg-white text-xs font-bold">TK</span>
           </div>
         </div>
       </header>
 
-      <div id="top" className="mx-auto grid max-w-7xl gap-8 px-5 py-8 lg:grid-cols-[270px_1fr] lg:px-10 lg:py-12">
-        <aside>
-          <div className="sticky top-28">
-            <div className="mb-5 flex items-center justify-between">
-              <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#7b766a]">Your path</p>
-              <span className="text-xs text-[#7b766a]">18%</span>
-            </div>
-            <nav aria-label="Learning chapters" className="scrollbar-hide flex gap-2 overflow-x-auto pb-2 lg:block lg:space-y-2 lg:overflow-visible">
-              {chapters.slice(0, 5).map((chapter, index) => (
-                <button
-                  key={chapter.number}
-                  onClick={() => setSelectedChapter(index)}
-                  className={`group min-w-60 rounded-2xl p-4 text-left transition lg:block lg:w-full ${selectedChapter === index ? 'bg-[#24231f] text-white shadow-lg shadow-black/10' : 'hover:bg-white/70'}`}
-                >
-                  <span className="flex gap-3">
-                    <span className={`font-mono text-xs ${selectedChapter === index ? 'text-[#f6b959]' : 'text-[#e95638]'}`}>{chapter.number}</span>
-                    <span className="min-w-0 flex-1">
-                      <strong className="block font-serif text-[17px] leading-tight">{chapter.title}</strong>
-                      <small className={`mt-1 block leading-snug ${selectedChapter === index ? 'text-white/55' : 'text-[#777165]'}`}>{chapter.detail}</small>
-                    </span>
-                  </span>
-                  <span className={`mt-3 block h-1 overflow-hidden rounded-full ${selectedChapter === index ? 'bg-white/15' : 'bg-[#24231f]/10'}`}>
-                    <span className="block h-full rounded-full bg-[#e95638]" style={{ width: `${chapter.progress}%` }} />
-                  </span>
-                </button>
-              ))}
-            </nav>
+      <div className="mx-auto max-w-[1500px] px-4 py-8 md:px-8 md:py-10">
+        <section className="mb-8 grid gap-4 md:grid-cols-[1.4fr_0.6fr]">
+          <div>
+            <p className="mb-2 text-xs font-bold uppercase tracking-[0.2em] text-[#e95638]">Complete Guide · First release</p>
+            <h1 className="font-serif text-4xl leading-tight tracking-[-0.035em] md:text-6xl">Learn the logic.<br/><em className="font-normal text-[#777165]">Make it yours.</em></h1>
           </div>
-        </aside>
-
-        <section>
-          <div className="mb-10 max-w-3xl">
-            <p className="mb-3 text-xs font-bold uppercase tracking-[0.22em] text-[#e95638]">Monday · Lesson 8</p>
-            <h1 className="font-serif text-5xl leading-[0.98] tracking-[-0.04em] md:text-7xl">Small steps.<br/><em className="font-normal text-[#777165]">Real Japanese.</em></h1>
-            <p className="mt-5 max-w-xl text-base leading-relaxed text-[#625e54]">Build an intuitive foundation through short lessons, clear examples, and active recall.</p>
-          </div>
-
-          <article className="overflow-hidden rounded-[28px] bg-[#dce5d5] shadow-[0_22px_70px_rgba(50,55,40,0.10)]">
-            <div className="grid md:grid-cols-[1.35fr_0.65fr]">
-              <div className="p-7 md:p-10">
-                <div className="mb-12 flex items-center justify-between">
-                  <span className="rounded-full bg-white/60 px-3 py-1 text-xs font-bold uppercase tracking-wider">{completed ? 'Completed' : 'Continue learning'}</span>
-                  <span className="font-mono text-xs text-[#58614f]">8 min</span>
-                </div>
-                <p className="mb-2 text-sm font-semibold text-[#627157]">Chapter 2 · Nouns & adjectives</p>
-                <h2 className="max-w-lg font-serif text-4xl leading-tight tracking-tight md:text-5xl">The topic particle <span lang="ja" className="text-[#e95638]">「は」</span></h2>
-                <p className="mt-4 max-w-lg leading-relaxed text-[#4f5948]">Learn how Japanese marks what a sentence is about—and why the topic is not always the grammatical subject.</p>
-                <button onClick={openLesson} className="mt-8 inline-flex items-center gap-3 rounded-full bg-[#24231f] px-6 py-3 text-sm font-bold text-white transition hover:-translate-y-0.5 hover:bg-[#e95638]">
-                  {completed ? 'Review lesson' : 'Resume lesson'} <span aria-hidden="true">→</span>
-                </button>
+          <div className="flex items-end">
+            <div className="w-full rounded-2xl border border-[#24231f]/10 bg-white/55 p-5">
+              <div className="flex items-end justify-between">
+                <span><strong className="font-serif text-3xl">{overallProgress}%</strong><small className="ml-2 text-[#777165]">overall</small></span>
+                <span className="text-xs text-[#777165]">{study.completed.length} / {totalLessons} lessons</span>
               </div>
-              <div className="kana-panel relative min-h-64 overflow-hidden border-t border-[#24231f]/10 bg-[#cad9c1] md:border-l md:border-t-0">
-                <span lang="ja" className="absolute -bottom-10 -right-4 select-none font-serif text-[15rem] leading-none text-white/60">は</span>
-                <div className="absolute left-7 top-7 border-l-2 border-[#e95638] pl-4">
-                  <p lang="ja" className="font-serif text-2xl">私は学生です。</p>
-                  <p className="mt-1 text-sm text-[#5b6453]">As for me, I am a student.</p>
-                </div>
-              </div>
+              <div className="mt-4 h-2 overflow-hidden rounded-full bg-[#24231f]/10"><span className="block h-full rounded-full bg-[#e95638] transition-all" style={{ width: `${overallProgress}%` }} /></div>
             </div>
-          </article>
-
-          <div className="mt-8 grid gap-4 sm:grid-cols-3">
-            {[
-              ['72%', 'Kana mastered'],
-              ['46', 'Words reviewed'],
-              [String(weeklyProgress), 'Lessons this week'],
-            ].map(([value, label]) => (
-              <div key={label} className="rounded-2xl border border-[#24231f]/10 bg-white/55 p-5">
-                <strong className="font-serif text-3xl">{value}</strong>
-                <p className="mt-1 text-sm text-[#777165]">{label}</p>
-              </div>
-            ))}
           </div>
         </section>
+
+        <section className="mb-8 grid gap-3 sm:grid-cols-3" aria-label="Chapters">
+          {chapters.map((chapter) => {
+            const complete = chapter.lessons.filter((lesson) => study.completed.includes(lesson.id)).length;
+            const progress = Math.round((complete / chapter.lessons.length) * 100);
+            return (
+              <button key={chapter.id} onClick={() => chooseChapter(chapter.id)} className={`chapter-switch group rounded-[22px] border p-5 text-left transition hover:-translate-y-0.5 ${activeChapterId === chapter.id && view === 'course' ? 'border-[#24231f] shadow-md' : 'border-transparent'}`} style={{ background: chapter.color }}>
+                <span className="flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-[#5f5b52]">
+                  Chapter {chapter.number}<span>{progress}%</span>
+                </span>
+                <div className="mt-8 flex items-end justify-between gap-4">
+                  <span><strong className="block font-serif text-xl leading-tight">{chapter.title}</strong><small className="mt-1 block text-[#6f6b60]">{chapter.lessons.length} lessons</small></span>
+                  <span lang="ja" className="font-serif text-3xl opacity-35">{chapter.japanese.slice(0, 1)}</span>
+                </div>
+              </button>
+            );
+          })}
+        </section>
+
+        {view === 'course' && (
+          <section id="workspace" className="grid scroll-mt-24 gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">
+            <aside className="overflow-hidden rounded-[24px] border border-[#24231f]/10 bg-white/50">
+              <div className="border-b border-[#24231f]/10 p-5">
+                <div className="flex items-center justify-between"><p className="text-xs font-bold uppercase tracking-[0.18em] text-[#777165]">Chapter {activeChapter.number}</p><span className="text-xs text-[#777165]">{activeProgress}%</span></div>
+                <h2 className="mt-2 font-serif text-2xl leading-tight">{activeChapter.title}</h2>
+                <p className="mt-3 text-sm leading-relaxed text-[#6f6b60]">{activeChapter.description}</p>
+              </div>
+              <div className="max-h-[670px] overflow-y-auto p-2">
+                {activeChapter.lessons.map((lesson, index) => {
+                  const done = study.completed.includes(lesson.id);
+                  const saved = study.bookmarks.includes(lesson.id);
+                  return (
+                    <button key={lesson.id} onClick={() => openLesson(activeChapter.id, lesson.id)} className={`flex w-full items-center gap-3 rounded-xl p-3 text-left transition ${activeLesson.id === lesson.id ? 'bg-[#24231f] text-white' : 'hover:bg-white'}`}>
+                      <span className={`grid size-7 shrink-0 place-items-center rounded-full border text-[10px] font-bold ${done ? 'border-[#e95638] bg-[#e95638] text-white' : activeLesson.id === lesson.id ? 'border-white/25 text-white/65' : 'border-[#24231f]/15 text-[#777165]'}`}>{done ? '✓' : index + 1}</span>
+                      <span className="min-w-0 flex-1"><strong className="block truncate text-sm">{lesson.title}</strong><small className={activeLesson.id === lesson.id ? 'text-white/50' : 'text-[#8b8579]'}>{lesson.minutes} min</small></span>
+                      {saved && <span className="text-[#f6b959]" aria-label="Bookmarked">◆</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </aside>
+
+            <article className="overflow-hidden rounded-[24px] border border-[#24231f]/10 bg-[#fffdf8]">
+              <div className="p-6 md:p-10">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wider" style={{ background: activeChapter.color }}>Lesson {activeChapter.lessons.findIndex((lesson) => lesson.id === activeLesson.id) + 1} · {activeLesson.minutes} min</span>
+                  <div className="flex gap-2">
+                    <button onClick={() => toggleInList('bookmarks', activeLesson.id)} className={`rounded-full border px-4 py-2 text-xs font-bold transition ${study.bookmarks.includes(activeLesson.id) ? 'border-[#e95638] bg-[#e95638] text-white' : 'border-[#24231f]/15 hover:bg-[#f4f0e7]'}`}>{study.bookmarks.includes(activeLesson.id) ? '◆ Bookmarked' : '◇ Bookmark'}</button>
+                    <a href={activeLesson.source} target="_blank" rel="noreferrer" className="rounded-full border border-[#24231f]/15 px-4 py-2 text-xs font-bold transition hover:bg-[#f4f0e7]">Tae Kim lesson ↗</a>
+                  </div>
+                </div>
+
+                <h2 className="mt-9 max-w-3xl font-serif text-4xl leading-tight tracking-tight md:text-5xl">{activeLesson.title}</h2>
+                <p className="mt-5 max-w-3xl text-lg leading-relaxed text-[#615d54]">{activeLesson.summary}</p>
+
+                <div className="mt-8 rounded-2xl border-l-4 border-[#e95638] bg-[#f4f0e7] p-6">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#e95638]">Kokoro summary · key idea</p>
+                  <p className="mt-3 max-w-3xl font-serif text-xl leading-relaxed">{activeLesson.keyIdea}</p>
+                </div>
+
+                <div className="mt-10 border-t border-[#24231f]/10 pt-8">
+                  <div className="flex items-center justify-between gap-4"><div><p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#777165]">Original practice</p><h3 className="mt-1 font-serif text-2xl">Chapter drills</h3></div><span className="rounded-full bg-[#f3dfa4] px-3 py-1 text-[10px] font-bold uppercase tracking-wider">No character recall</span></div>
+                  <div className="mt-5 grid gap-3 md:grid-cols-2">
+                    {chapterDrills[activeChapter.id].map((drill, index) => (
+                      <div key={drill.title} className="rounded-2xl border border-[#24231f]/10 p-5">
+                        <p className="text-xs font-bold uppercase tracking-wider text-[#e95638]">{drill.title}</p>
+                        <p className="mt-3 text-sm leading-relaxed">{drill.prompt}</p>
+                        <p className="mt-3 text-xs italic text-[#777165]">Hint: {drill.hint}</p>
+                        <button onClick={() => setDrillReveal(drillReveal === index ? null : index)} className="mt-4 text-xs font-bold underline decoration-[#e95638] underline-offset-4">{drillReveal === index ? 'Hide model answer' : 'Show model answer'}</button>
+                        {drillReveal === index && <p className="mt-4 rounded-xl bg-[#f4f0e7] p-4 text-sm leading-relaxed">{drill.answer}</p>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mt-10 grid gap-5 border-t border-[#24231f]/10 pt-8 md:grid-cols-[1fr_auto]">
+                  <label>
+                    <span className="flex items-center justify-between text-xs font-bold uppercase tracking-[0.17em] text-[#777165]"><span>Lesson notes</span><span className="normal-case tracking-normal text-[#9a9488]">Saved automatically on this device</span></span>
+                    <textarea value={study.notes[activeLesson.id] ?? ''} onChange={(event) => updateNote(event.target.value)} placeholder="Capture a rule in your own words, add an example, or leave yourself a question…" className="mt-3 min-h-32 w-full resize-y rounded-2xl border border-[#24231f]/15 bg-white p-4 text-sm leading-relaxed outline-none transition placeholder:text-[#aaa398] focus:border-[#e95638]" />
+                  </label>
+                  <button onClick={() => toggleInList('completed', activeLesson.id)} className={`self-end rounded-full px-6 py-3 text-sm font-bold transition ${study.completed.includes(activeLesson.id) ? 'bg-[#dce5d5] text-[#3f4e39]' : 'bg-[#24231f] text-white hover:bg-[#e95638]'}`}>{study.completed.includes(activeLesson.id) ? '✓ Completed — undo' : 'Mark lesson complete'}</button>
+                </div>
+              </div>
+            </article>
+          </section>
+        )}
+
+        {view === 'quiz' && (
+          <section className="rounded-[28px] bg-[#24231f] p-6 text-white md:p-10">
+            <div className="flex flex-col justify-between gap-6 border-b border-white/10 pb-7 md:flex-row md:items-end">
+              <div><p className="text-xs font-bold uppercase tracking-[0.2em] text-[#f6b959]">Practice studio</p><h2 className="mt-2 font-serif text-4xl">Balanced checkpoints.</h2><p className="mt-2 text-sm text-white/55">Translation, grammar recognition, and sentence construction—without kana or kanji recall.</p></div>
+              <div className="flex flex-wrap gap-2">
+                {[{ id: 'all', label: 'Mixed' }, ...chapters.map((chapter) => ({ id: chapter.id, label: `Ch. ${chapter.number}` }))].map((scope) => <button key={scope.id} onClick={() => resetQuiz(scope.id)} className={`rounded-full px-4 py-2 text-xs font-bold ${quizScope === scope.id ? 'bg-[#e95638]' : 'bg-white/10 hover:bg-white/15'}`}>{scope.label}</button>)}
+              </div>
+            </div>
+
+            {!quizFinished && currentQuestion ? (
+              <div className="mx-auto max-w-3xl py-10 md:py-16">
+                <div className="flex items-center justify-between text-xs text-white/45"><span>{currentQuestion.type}</span><span>{quizIndex + 1} / {quizPool.length}</span></div>
+                <div className="mt-3 h-1 overflow-hidden rounded-full bg-white/10"><span className="block h-full bg-[#e95638] transition-all" style={{ width: `${((quizIndex + 1) / quizPool.length) * 100}%` }} /></div>
+                <h3 className="mt-8 font-serif text-3xl leading-snug md:text-4xl">{currentQuestion.prompt}</h3>
+                {currentQuestion.context && <p lang="ja" className="mt-5 rounded-2xl bg-white/5 p-5 text-center font-serif text-2xl">{currentQuestion.context}</p>}
+                <div className="mt-8 grid gap-3">
+                  {currentQuestion.options.map((option, index) => {
+                    const chosen = quizChoice === index;
+                    const correct = quizChoice !== null && index === currentQuestion.correct;
+                    const wrong = chosen && index !== currentQuestion.correct;
+                    return <button key={option} onClick={() => answerQuiz(index)} className={`rounded-2xl border p-4 text-left text-sm transition ${correct ? 'border-[#9fc28f] bg-[#9fc28f]/20' : wrong ? 'border-[#e95638] bg-[#e95638]/15' : 'border-white/10 bg-white/5 hover:bg-white/10'}`}><span className="mr-3 text-white/35">{String.fromCharCode(65 + index)}</span>{option}</button>;
+                  })}
+                </div>
+                {quizChoice !== null && (
+                  <div className="mt-6 rounded-2xl bg-white/8 p-5"><p className={`text-sm font-bold ${quizChoice === currentQuestion.correct ? 'text-[#b7d8a8]' : 'text-[#f59b86]'}`}>{quizChoice === currentQuestion.correct ? 'Correct' : 'Not quite'}</p><p className="mt-2 text-sm leading-relaxed text-white/65">{currentQuestion.explanation}</p><button onClick={nextQuiz} className="mt-5 rounded-full bg-white px-5 py-2.5 text-xs font-bold text-[#24231f]">{quizIndex === quizPool.length - 1 ? 'See results' : 'Next question →'}</button></div>
+                )}
+              </div>
+            ) : (
+              <div className="mx-auto max-w-xl py-16 text-center"><span className="text-5xl">◎</span><h3 className="mt-5 font-serif text-4xl">{quizScore} / {quizPool.length}</h3><p className="mt-3 text-white/60">You completed this checkpoint. Explanations matter more than a perfect first score—review the related lesson when a pattern still feels uncertain.</p><button onClick={() => resetQuiz()} className="mt-7 rounded-full bg-[#e95638] px-6 py-3 text-sm font-bold">Try again</button></div>
+            )}
+          </section>
+        )}
+
+        {view === 'review' && (
+          <section className="grid gap-5 lg:grid-cols-[0.65fr_1.35fr]">
+            <div className="rounded-[24px] border border-[#24231f]/10 bg-white/50 p-6 md:p-8">
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#e95638]">Spaced repetition</p>
+              <h2 className="mt-3 font-serif text-4xl">Review what is nearly forgotten.</h2>
+              <p className="mt-4 text-sm leading-relaxed text-[#6f6b60]">Rate each concept after revealing the answer. Kokoro schedules difficult ideas sooner and familiar ideas later—all on this device.</p>
+              <div className="mt-8 grid grid-cols-2 gap-3"><div className="rounded-xl bg-[#f4f0e7] p-4"><strong className="font-serif text-2xl">{dueCards.length}</strong><p className="text-xs text-[#777165]">due now</p></div><div className="rounded-xl bg-[#f4f0e7] p-4"><strong className="font-serif text-2xl">{Object.keys(study.reviews).length}</strong><p className="text-xs text-[#777165]">studied</p></div></div>
+              {dueCards.length === 0 && <button onClick={() => setStudy((current) => ({ ...current, reviews: {} }))} className="mt-6 text-xs font-bold underline decoration-[#e95638] underline-offset-4">Make the sample deck due again</button>}
+            </div>
+
+            <div className="rounded-[24px] bg-[#e95638] p-6 text-white md:p-10">
+              {currentReview ? (
+                <>
+                  <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-white/65"><span>{currentReview.tag}</span><span>{dueCards.length} due</span></div>
+                  <button onClick={() => setReviewReveal(true)} className="mt-8 grid min-h-72 w-full place-items-center rounded-2xl border border-white/20 bg-white/10 p-8 text-center transition hover:bg-white/15">
+                    <span><strong className="block font-serif text-2xl leading-relaxed md:text-3xl">{reviewReveal ? currentReview.answer : currentReview.prompt}</strong><small className="mt-6 block text-white/60">{reviewReveal ? 'How well did you remember?' : 'Think it through, then reveal'}</small></span>
+                  </button>
+                  {!reviewReveal ? <button onClick={() => setReviewReveal(true)} className="mx-auto mt-5 block rounded-full bg-white px-6 py-3 text-sm font-bold text-[#24231f]">Reveal answer</button> : <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4">{([['again', 'Again · 10m'], ['hard', 'Hard · 1d'], ['good', 'Good · 2d'], ['easy', 'Easy · 4d']] as const).map(([rating, label]) => <button key={rating} onClick={() => rateReview(rating)} className="rounded-xl bg-white/12 px-3 py-3 text-xs font-bold hover:bg-white/20">{label}</button>)}</div>}
+                </>
+              ) : <div className="grid min-h-96 place-items-center text-center"><span><span className="text-5xl">✓</span><h3 className="mt-5 font-serif text-3xl">Review complete.</h3><p className="mt-2 text-white/65">Nothing else is due right now. Your next concepts are scheduled automatically.</p></span></div>}
+            </div>
+          </section>
+        )}
+
+        {view === 'notebook' && (
+          <section className="grid gap-5 lg:grid-cols-2">
+            <div className="rounded-[24px] border border-[#24231f]/10 bg-white/50 p-6 md:p-8">
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#e95638]">Bookmarks</p><h2 className="mt-2 font-serif text-3xl">Saved lessons</h2>
+              <div className="mt-6 space-y-2">
+                {study.bookmarks.length ? study.bookmarks.map((id) => { const lesson = lessonById(id); if (!lesson) return null; return <button key={id} onClick={() => openLesson(lesson.chapterId, lesson.id)} className="flex w-full items-center justify-between rounded-xl bg-[#f4f0e7] p-4 text-left hover:bg-white"><span><strong className="block text-sm">{lesson.title}</strong><small className="text-[#777165]">{lesson.chapterTitle}</small></span><span>→</span></button>; }) : <p className="rounded-xl border border-dashed border-[#24231f]/15 p-6 text-sm text-[#777165]">Bookmark a lesson to keep it close.</p>}
+              </div>
+            </div>
+            <div className="rounded-[24px] border border-[#24231f]/10 bg-white/50 p-6 md:p-8">
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#e95638]">Notes</p><h2 className="mt-2 font-serif text-3xl">Your observations</h2>
+              <div className="mt-6 space-y-2">
+                {Object.entries(study.notes).filter(([, note]) => note.trim()).length ? Object.entries(study.notes).filter(([, note]) => note.trim()).map(([id, note]) => { const lesson = lessonById(id); if (!lesson) return null; return <button key={id} onClick={() => openLesson(lesson.chapterId, lesson.id)} className="block w-full rounded-xl bg-[#f4f0e7] p-4 text-left hover:bg-white"><strong className="block text-sm">{lesson.title}</strong><p className="mt-2 line-clamp-2 text-sm leading-relaxed text-[#6f6b60]">{note}</p></button>; }) : <p className="rounded-xl border border-dashed border-[#24231f]/15 p-6 text-sm text-[#777165]">Notes you write inside lessons will appear here.</p>}
+              </div>
+            </div>
+          </section>
+        )}
       </div>
 
-      {lessonOpen && (
-        <section id="lesson" className="border-y border-[#24231f]/10 bg-[#24231f] px-5 py-16 text-white md:px-10 md:py-24">
-          <div className="mx-auto grid max-w-5xl gap-12 md:grid-cols-[0.75fr_1.25fr]">
-            <div>
-              <p className="mb-4 text-xs font-bold uppercase tracking-[0.22em] text-[#f6b959]">Grammar note 02.3</p>
-              <h2 className="font-serif text-5xl leading-tight">What are we talking about?</h2>
-              <div className="mt-8 h-1 w-16 bg-[#e95638]" />
-            </div>
-            <div className="space-y-6 text-lg leading-relaxed text-white/75">
-              <p><span lang="ja" className="font-serif text-3xl text-white">は</span> marks the topic—the thing the rest of the sentence comments on. Think “as for…” rather than forcing a direct English translation.</p>
-              <div className="rounded-2xl border border-white/15 bg-white/5 p-6">
-                <p lang="ja" className="font-serif text-3xl text-white">今日は暑い。</p>
-                <p className="mt-2 text-sm">As for today, it’s hot. → It’s hot today.</p>
-              </div>
-              <p>The topic can be omitted when everyone already knows what is being discussed. Japanese relies heavily on shared context.</p>
-              <button onClick={finishLesson} className={`rounded-full px-6 py-3 text-sm font-bold transition ${completed ? 'bg-white text-[#24231f]' : 'bg-[#e95638] text-white hover:bg-[#f36d51]'}`}>
-                {completed ? '✓ Lesson complete — undo' : 'Mark lesson complete'}
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
-
-      <section id="chapters" className="px-5 py-16 md:px-10 md:py-24">
-        <div className="mx-auto max-w-7xl">
-          <div className="mb-9 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-            <div>
-              <p className="mb-3 text-xs font-bold uppercase tracking-[0.22em] text-[#e95638]">Course library</p>
-              <h2 className="font-serif text-4xl tracking-tight md:text-5xl">A path that builds naturally.</h2>
-            </div>
-            <p className="max-w-sm text-sm leading-relaxed text-[#6f6b60]">Each chapter builds on the last, moving from written Japanese to natural everyday expression.</p>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {chapters.map((chapter, index) => (
-              <button key={chapter.number} onClick={() => { setSelectedChapter(index); document.querySelector('#top')?.scrollIntoView({ behavior: 'smooth' }); }} className="chapter-card group min-h-64 rounded-[24px] p-6 text-left transition hover:-translate-y-1" style={{ background: chapter.color }}>
-                <span className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-[#4f4c44]/70">
-                  Chapter {chapter.number}<span>{chapter.lessons} lessons</span>
-                </span>
-                <div className="mt-14">
-                  <span lang="ja" className="mb-3 block font-serif text-4xl opacity-35">{['あ', '名', '動', '時', '数', '可', '要', '表'][index]}</span>
-                  <h3 className="font-serif text-2xl leading-tight">{chapter.title}</h3>
-                  <p className="mt-2 text-sm leading-relaxed text-[#5f5b52]">{chapter.detail}</p>
-                </div>
-              </button>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <section id="review" className="bg-[#ebe5d9] px-5 py-16 md:px-10 md:py-24">
-        <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-[1fr_0.8fr]">
-          <div>
-            <p className="mb-3 text-xs font-bold uppercase tracking-[0.22em] text-[#e95638]">Today’s queue</p>
-            <h2 className="mb-8 font-serif text-4xl tracking-tight">Keep the rhythm.</h2>
-            <div className="space-y-3">
-              {today.map((item, index) => (
-                <button key={item.title} onClick={index === 0 ? openLesson : undefined} className="flex w-full items-center gap-5 rounded-2xl bg-white/70 p-4 text-left transition hover:bg-white">
-                  <span className="grid size-14 shrink-0 place-items-center rounded-xl font-serif text-2xl" style={{ background: item.tone }}>{item.mark}</span>
-                  <span className="min-w-0 flex-1">
-                    <small className="text-xs font-bold uppercase tracking-wider text-[#8b8579]">{item.type}</small>
-                    <strong className="mt-1 block font-serif text-lg">{item.title}</strong>
-                  </span>
-                  <span className="text-sm text-[#777165]">{item.meta}</span>
-                  <span aria-hidden="true">→</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="rounded-[28px] bg-[#e95638] p-7 text-white md:p-10">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-[0.2em] text-white/70">Quick review</span>
-              <span className="rounded-full bg-white/15 px-3 py-1 text-xs">Card 1 of 12</span>
-            </div>
-            <button onClick={() => setAnswerVisible(!answerVisible)} className="mt-8 grid min-h-64 w-full place-items-center rounded-2xl border border-white/25 bg-white/10 p-8 text-center transition hover:bg-white/15" aria-pressed={answerVisible}>
-              {answerVisible ? (
-                <span>
-                  <strong className="block font-serif text-4xl">person</strong>
-                  <span className="mt-3 block text-sm text-white/70">音読み: じん・にん<br/>訓読み: ひと</span>
-                </span>
-              ) : (
-                <span>
-                  <strong lang="ja" className="block font-serif text-8xl">人</strong>
-                  <span className="mt-5 block text-sm text-white/70">Tap to reveal</span>
-                </span>
-              )}
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <footer className="border-t border-[#24231f]/10 px-5 py-8 text-sm text-[#6f6b60] md:px-10">
-        <div className="mx-auto flex max-w-7xl flex-col justify-between gap-4 sm:flex-row">
-          <p><strong className="font-serif text-[#24231f]">Kokoro</strong> · A personal Japanese study space.</p>
-          <p>Curriculum inspired by <a className="underline decoration-[#e95638] underline-offset-4" href="https://guidetojapanese.org/learn/" target="_blank" rel="noreferrer">Tae Kim’s Guide to Japanese</a>.</p>
-        </div>
+      <footer className="mt-10 border-t border-[#24231f]/10 px-4 py-8 text-sm text-[#6f6b60] md:px-8">
+        <div className="mx-auto flex max-w-[1500px] flex-col justify-between gap-3 sm:flex-row"><p><strong className="font-serif text-[#24231f]">Kokoro</strong> · Progress and notes stay in this browser.</p><p>Original study tools organized around <a href="https://guidetojapanese.org/learn/complete/" target="_blank" rel="noreferrer" className="underline decoration-[#e95638] underline-offset-4">Tae Kim’s Complete Guide</a>.</p></div>
       </footer>
     </main>
   );
