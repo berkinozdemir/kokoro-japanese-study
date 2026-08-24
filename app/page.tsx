@@ -37,6 +37,8 @@ export default function Home() {
   const [view, setView] = useState<View>('course');
   const [activeChapterId, setActiveChapterId] = useState('writing');
   const [activeLessonId, setActiveLessonId] = useState('c1-overview');
+  const [courseMenuOpen, setCourseMenuOpen] = useState(false);
+  const [expandedMenuChapterId, setExpandedMenuChapterId] = useState('writing');
   const [drillReveal, setDrillReveal] = useState<number | null>(null);
   const [checkReveal, setCheckReveal] = useState(false);
   const [reviewReveal, setReviewReveal] = useState(false);
@@ -57,6 +59,7 @@ export default function Home() {
         if (last) {
           setActiveLessonId(last.id);
           setActiveChapterId(last.chapterId);
+          setExpandedMenuChapterId(last.chapterId);
         }
       }
     } catch {
@@ -97,17 +100,13 @@ export default function Home() {
   function openLesson(chapterId: string, lessonId: string) {
     setActiveChapterId(chapterId);
     setActiveLessonId(lessonId);
+    setExpandedMenuChapterId(chapterId);
+    setCourseMenuOpen(false);
     setView('course');
     setDrillReveal(null);
     setCheckReveal(false);
     setStudy((current) => ({ ...current, lastLessonId: lessonId }));
     window.setTimeout(() => document.querySelector('#workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
-  }
-
-  function chooseChapter(chapterId: string) {
-    const chapter = chapters.find((item) => item.id === chapterId) ?? chapters[0];
-    const unfinished = chapter.lessons.find((lesson) => !study.completed.includes(lesson.id)) ?? chapter.lessons[0];
-    openLesson(chapter.id, unfinished.id);
   }
 
   function toggleInList(key: 'completed' | 'bookmarks', id: string) {
@@ -192,7 +191,7 @@ export default function Home() {
       <div className="mx-auto max-w-[1500px] px-4 py-8 md:px-8 md:py-10">
         <section className="mb-8 grid gap-4 md:grid-cols-[1.4fr_0.6fr]">
           <div>
-            <p className="mb-2 text-xs font-bold uppercase tracking-[0.2em] text-[#e95638]">Complete Guide · First release</p>
+            <p className="mb-2 text-xs font-bold uppercase tracking-[0.2em] text-[#e95638]">Complete Guide · Personal course</p>
             <h1 className="font-serif text-4xl leading-tight tracking-[-0.035em] md:text-6xl">Learn the logic.<br/><em className="font-normal text-[#777165]">Make it yours.</em></h1>
           </div>
           <div className="flex items-end">
@@ -206,22 +205,91 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="mb-8 grid gap-3 sm:grid-cols-3" aria-label="Chapters">
-          {chapters.map((chapter) => {
-            const complete = chapter.lessons.filter((lesson) => study.completed.includes(lesson.id)).length;
-            const progress = Math.round((complete / chapter.lessons.length) * 100);
-            return (
-              <button key={chapter.id} onClick={() => chooseChapter(chapter.id)} className={`chapter-switch group rounded-[22px] border p-5 text-left transition hover:-translate-y-0.5 ${activeChapterId === chapter.id && view === 'course' ? 'border-[#24231f] shadow-md' : 'border-transparent'}`} style={{ background: chapter.color }}>
-                <span className="flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-[#5f5b52]">
-                  Chapter {chapter.number}<span>{progress}%</span>
-                </span>
-                <div className="mt-8 flex items-end justify-between gap-4">
-                  <span><strong className="block font-serif text-xl leading-tight">{chapter.title}</strong><small className="mt-1 block text-[#6f6b60]">{chapter.lessons.length} lessons</small></span>
-                  <span lang="ja" className="font-serif text-3xl opacity-35">{chapter.japanese.slice(0, 1)}</span>
+        <section className="mb-8" aria-label="Course navigation" onKeyDown={(event) => { if (event.key === 'Escape') setCourseMenuOpen(false); }}>
+          <div className="overflow-hidden rounded-[26px] border border-[#24231f]/10 bg-[#fffdf8] shadow-[0_18px_55px_rgba(36,35,31,0.06)]">
+            <button
+              type="button"
+              aria-expanded={courseMenuOpen}
+              aria-controls="course-menu"
+              onClick={() => {
+                if (!courseMenuOpen) setExpandedMenuChapterId(activeChapter.id);
+                setCourseMenuOpen((open) => !open);
+              }}
+              className="group flex w-full items-center gap-4 p-4 text-left transition hover:bg-white md:gap-5 md:p-5"
+            >
+              <span className="grid size-12 shrink-0 place-items-center rounded-2xl font-serif text-lg font-bold md:size-14" style={{ background: activeChapter.color }}>{activeChapter.number}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[10px] font-bold uppercase tracking-[0.2em] text-[#e95638]">Course menu</span>
+                <strong className="mt-1 block truncate font-serif text-xl leading-tight md:text-2xl">{activeChapter.title}</strong>
+                <small className="mt-1 block truncate text-[#777165]">Current lesson · {activeLesson.title}</small>
+              </span>
+              <span className="hidden min-w-28 sm:block">
+                <span className="flex justify-between text-[10px] font-bold uppercase tracking-[0.14em] text-[#777165]"><span>Chapter</span><span>{activeProgress}%</span></span>
+                <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-[#24231f]/10"><span className="block h-full rounded-full bg-[#e95638] transition-all" style={{ width: `${activeProgress}%` }} /></span>
+              </span>
+              <span className="hidden rounded-full border border-[#24231f]/10 px-4 py-2 text-xs font-bold text-[#615d54] transition group-hover:bg-[#f4f0e7] md:block">{courseMenuOpen ? 'Close menu' : 'Change lesson'}</span>
+              <span aria-hidden="true" className={`grid size-9 shrink-0 place-items-center rounded-full bg-[#24231f] text-lg text-white transition-transform ${courseMenuOpen ? 'rotate-180' : ''}`}>⌄</span>
+            </button>
+
+            {courseMenuOpen && (
+              <div id="course-menu" className="border-t border-[#24231f]/10 bg-[#f4f0e7]/70 p-3 md:p-4">
+                <div className="mb-3 flex items-center justify-between gap-4 px-2 py-1">
+                  <p className="text-xs font-semibold text-[#6f6b60]">Choose a chapter, then select a lesson.</p>
+                  <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#8b8579]">{chapters.length} chapters · {totalLessons} lessons</span>
                 </div>
-              </button>
-            );
-          })}
+                <div className="max-h-[68vh] space-y-2 overflow-y-auto pr-1">
+                  {chapters.map((chapter) => {
+                    const complete = chapter.lessons.filter((lesson) => study.completed.includes(lesson.id)).length;
+                    const progress = Math.round((complete / chapter.lessons.length) * 100);
+                    const expanded = expandedMenuChapterId === chapter.id;
+                    const current = activeChapter.id === chapter.id;
+                    return (
+                      <div key={chapter.id} className={`overflow-hidden rounded-2xl border transition ${current ? 'border-[#24231f]/35 bg-white shadow-sm' : 'border-[#24231f]/10 bg-white/60'}`}>
+                        <button
+                          type="button"
+                          aria-expanded={expanded}
+                          onClick={() => setExpandedMenuChapterId(expanded ? '' : chapter.id)}
+                          className="flex w-full items-center gap-3 p-3 text-left transition hover:bg-white md:gap-4 md:p-4"
+                        >
+                          <span className="grid size-10 shrink-0 place-items-center rounded-xl font-mono text-xs font-bold" style={{ background: chapter.color }}>{chapter.number}</span>
+                          <span className="min-w-0 flex-1">
+                            <strong className="block truncate font-serif text-lg leading-tight">{chapter.title}</strong>
+                            <small lang="ja" className="mt-0.5 block truncate text-[#777165]">{chapter.japanese}</small>
+                          </span>
+                          <span className="hidden text-right sm:block"><strong className="block text-xs">{complete}/{chapter.lessons.length}</strong><small className="text-[10px] uppercase tracking-wider text-[#8b8579]">complete</small></span>
+                          <span className="w-16 text-right text-xs font-bold text-[#777165]">{progress}%</span>
+                          <span aria-hidden="true" className={`grid size-7 place-items-center rounded-full border border-[#24231f]/10 text-sm transition-transform ${expanded ? 'rotate-180 bg-[#24231f] text-white' : 'bg-white'}`}>⌄</span>
+                        </button>
+
+                        {expanded && (
+                          <div className="grid gap-2 border-t border-[#24231f]/10 bg-[#f4f0e7]/55 p-2 sm:grid-cols-2 lg:grid-cols-3">
+                            {chapter.lessons.map((lesson, index) => {
+                              const done = study.completed.includes(lesson.id);
+                              const saved = study.bookmarks.includes(lesson.id);
+                              const selected = activeLesson.id === lesson.id;
+                              return (
+                                <button
+                                  key={lesson.id}
+                                  type="button"
+                                  aria-current={selected ? 'page' : undefined}
+                                  onClick={() => openLesson(chapter.id, lesson.id)}
+                                  className={`flex min-h-16 items-center gap-3 rounded-xl border p-3 text-left transition ${selected ? 'border-[#24231f] bg-[#24231f] text-white shadow-sm' : 'border-[#24231f]/8 bg-white/80 hover:border-[#24231f]/20 hover:bg-white'}`}
+                                >
+                                  <span className={`grid size-7 shrink-0 place-items-center rounded-full border text-[10px] font-bold ${done ? 'border-[#e95638] bg-[#e95638] text-white' : selected ? 'border-white/25 text-white/65' : 'border-[#24231f]/15 text-[#777165]'}`}>{done ? '✓' : index + 1}</span>
+                                  <span className="min-w-0 flex-1"><strong className="block truncate text-sm">{lesson.title}</strong><small className={selected ? 'text-white/50' : 'text-[#8b8579]'}>{lesson.minutes} min</small></span>
+                                  {saved && <span className="text-[#f6b959]" aria-label="Bookmarked">◆</span>}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
         </section>
 
         {view === 'course' && (
