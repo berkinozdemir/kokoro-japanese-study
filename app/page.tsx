@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { allLessons, chapterDrills, chapters, quizQuestions, reviewCards } from './course-data';
+import { lessonContent } from './lesson-content';
 
 type View = 'course' | 'quiz' | 'review' | 'notebook';
 type ReviewSchedule = { interval: number; due: number };
@@ -36,6 +37,7 @@ export default function Home() {
   const [activeChapterId, setActiveChapterId] = useState('writing');
   const [activeLessonId, setActiveLessonId] = useState('c1-overview');
   const [drillReveal, setDrillReveal] = useState<number | null>(null);
+  const [checkReveal, setCheckReveal] = useState(false);
   const [reviewReveal, setReviewReveal] = useState(false);
   const [quizScope, setQuizScope] = useState('all');
   const [quizIndex, setQuizIndex] = useState(0);
@@ -73,6 +75,7 @@ export default function Home() {
 
   const activeChapter = chapters.find((chapter) => chapter.id === activeChapterId) ?? chapters[0];
   const activeLesson = activeChapter.lessons.find((lesson) => lesson.id === activeLessonId) ?? activeChapter.lessons[0];
+  const content = lessonContent[activeLesson.id];
   const totalLessons = allLessons.length;
   const overallProgress = Math.round((study.completed.length / totalLessons) * 100);
   const activeProgress = Math.round((activeChapter.lessons.filter((lesson) => study.completed.includes(lesson.id)).length / activeChapter.lessons.length) * 100);
@@ -95,6 +98,7 @@ export default function Home() {
     setActiveLessonId(lessonId);
     setView('course');
     setDrillReveal(null);
+    setCheckReveal(false);
     setStudy((current) => ({ ...current, lastLessonId: lessonId }));
     window.setTimeout(() => document.querySelector('#workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
   }
@@ -256,9 +260,65 @@ export default function Home() {
                 <p className="mt-5 max-w-3xl text-lg leading-relaxed text-[#615d54]">{activeLesson.summary}</p>
 
                 <div className="mt-8 rounded-2xl border-l-4 border-[#e95638] bg-[#f4f0e7] p-6">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#e95638]">Kokoro summary · key idea</p>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#e95638]">Core principle</p>
                   <p className="mt-3 max-w-3xl font-serif text-xl leading-relaxed">{activeLesson.keyIdea}</p>
                 </div>
+
+                <section className="mt-10">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#777165]">By the end of this lesson</p>
+                  <ul className="mt-4 grid gap-3 md:grid-cols-3">
+                    {content.objectives.map((objective, index) => (
+                      <li key={objective} className="flex gap-3 rounded-xl border border-[#24231f]/10 bg-white p-4 text-sm leading-relaxed"><span className="font-mono text-xs text-[#e95638]">0{index + 1}</span><span>{objective}</span></li>
+                    ))}
+                  </ul>
+                </section>
+
+                <section className="mt-12 space-y-10">
+                  {content.sections.map((section) => (
+                    <div key={section.title} className="max-w-4xl">
+                      <h3 className="font-serif text-2xl tracking-tight md:text-3xl">{section.title}</h3>
+                      <div className="mt-4 space-y-4 text-[16px] leading-8 text-[#565248]">
+                        {section.paragraphs.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
+                      </div>
+                    </div>
+                  ))}
+                </section>
+
+                {content.rules && (
+                  <section className="mt-10 overflow-hidden rounded-2xl border border-[#24231f]/10">
+                    <div className="border-b border-[#24231f]/10 bg-[#f4f0e7] px-5 py-3"><p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#777165]">Pattern reference</p></div>
+                    <dl className="divide-y divide-[#24231f]/10">
+                      {content.rules.map((rule) => <div key={rule.label} className="grid gap-1 bg-white px-5 py-4 sm:grid-cols-[190px_1fr]"><dt lang="ja" className="font-serif text-lg font-semibold">{rule.label}</dt><dd className="text-sm leading-relaxed text-[#625e54]">{rule.value}</dd></div>)}
+                    </dl>
+                  </section>
+                )}
+
+                <section className="mt-10">
+                  <div className="flex items-end justify-between"><div><p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#777165]">Worked examples</p><h3 className="mt-1 font-serif text-2xl">See the idea in context.</h3></div><span className="hidden text-xs text-[#9a9488] sm:block">Original examples</span></div>
+                  <div className="mt-5 space-y-3">
+                    {content.examples.map((example) => (
+                      <div key={`${example.japanese}-${example.english}`} className="rounded-2xl border border-[#24231f]/10 bg-white p-5 md:p-6">
+                        <p lang="ja" className="font-serif text-2xl leading-relaxed md:text-3xl">{example.japanese}</p>
+                        {example.reading && <p lang="ja" className="mt-2 text-sm text-[#9a7167]">{example.reading}</p>}
+                        <p className="mt-3 text-sm font-semibold">{example.english}</p>
+                        {example.note && <p className="mt-2 text-sm leading-relaxed text-[#777165]">{example.note}</p>}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="mt-10 grid gap-4 md:grid-cols-[1fr_1fr]">
+                  <div className="rounded-2xl bg-[#f7e3dc] p-6">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#b64c35]">Common traps</p>
+                    <ul className="mt-4 space-y-3">{content.pitfalls.map((pitfall) => <li key={pitfall} className="flex gap-3 text-sm leading-relaxed"><span className="text-[#e95638]">×</span><span>{pitfall}</span></li>)}</ul>
+                  </div>
+                  <div className="rounded-2xl bg-[#dce5d5] p-6">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#56704d]">Check your understanding</p>
+                    <p className="mt-4 font-serif text-lg leading-relaxed">{content.check.prompt}</p>
+                    <button onClick={() => setCheckReveal(!checkReveal)} className="mt-4 text-xs font-bold underline decoration-[#e95638] underline-offset-4">{checkReveal ? 'Hide answer' : 'Reveal answer'}</button>
+                    {checkReveal && <p className="mt-4 rounded-xl bg-white/55 p-4 text-sm leading-relaxed">{content.check.answer}</p>}
+                  </div>
+                </section>
 
                 <div className="mt-10 border-t border-[#24231f]/10 pt-8">
                   <div className="flex items-center justify-between gap-4"><div><p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#777165]">Original practice</p><h3 className="mt-1 font-serif text-2xl">Chapter drills</h3></div><span className="rounded-full bg-[#f3dfa4] px-3 py-1 text-[10px] font-bold uppercase tracking-wider">No character recall</span></div>
