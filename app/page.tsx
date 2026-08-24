@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { advancedLessonContent } from './advanced-lesson-content';
 import { allLessons, chapterDrills, chapters, quizQuestions, reviewCards } from './course-data';
 import { lessonContent } from './lesson-content';
 
@@ -75,7 +76,7 @@ export default function Home() {
 
   const activeChapter = chapters.find((chapter) => chapter.id === activeChapterId) ?? chapters[0];
   const activeLesson = activeChapter.lessons.find((lesson) => lesson.id === activeLessonId) ?? activeChapter.lessons[0];
-  const content = lessonContent[activeLesson.id];
+  const content = lessonContent[activeLesson.id] ?? advancedLessonContent[activeLesson.id];
   const totalLessons = allLessons.length;
   const overallProgress = Math.round((study.completed.length / totalLessons) * 100);
   const activeProgress = Math.round((activeChapter.lessons.filter((lesson) => study.completed.includes(lesson.id)).length / activeChapter.lessons.length) * 100);
